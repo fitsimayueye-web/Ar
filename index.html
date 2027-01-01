@@ -3324,6 +3324,7 @@
         this.undoStack = [];
         this.lastPredAt = 0;
         this.predCache = null;
+        this.arCameraAimEnabled = true;
 
         // Camera orbit state
         this.freeYaw = 0.52;
@@ -3468,6 +3469,10 @@
           }
 
           // Cue aiming rotation
+          if (this.screen === 'ar_playing') {
+            // AR aiming is controlled by the real device/camera pose, not a swipe.
+            return;
+          }
           if (this._canPlayerInteract() && !this.shotAnim) {
             const sens = (this.fineAim ? 0.22 : 1.0) * Settings.get('aimSensitivity');
             this.aimYaw -= dx * 0.0052 * sens;
@@ -4006,6 +4011,8 @@
         document.getElementById('game-hud').classList.remove('hidden');
         document.getElementById('btn-hud-unlock').style.display = 'inline-flex';
         document.getElementById('btn-undo-shot').classList.add('hidden');
+        this.arCameraAimEnabled = true;
+        this._showToast('เล็งโดยหันกล้องหรือ iPad ไปชี้ลูกเป้าหมาย — ไม่มีการลากเพื่อเล็ง', 'info');
         this.placingCueInD = true;
         this.dMarker.visible = true;
         this._invalidatePrediction();
@@ -4066,6 +4073,29 @@
       // -----------------------------------------------------------------------
       // MAIN FRAME LOOP
       // -----------------------------------------------------------------------
+      _updateARCameraAim() {
+        if (!this.arCameraAimEnabled || this.screen !== 'ar_playing') return;
+        if (!this._canPlayerInteract() || this.placingCueInD) return;
+
+        const cue = this.physics.getBall('white');
+        if (!cue || !cue.active) return;
+
+        this.raycaster.setFromCamera(new THREE.Vector2(0, 0), this.camera);
+        const worldHit = new THREE.Vector3();
+        if (!this.raycaster.ray.intersectPlane(this.bedPlane, worldHit)) return;
+
+        this.tableRoot.updateWorldMatrix(true, false);
+        const tableInverse = this.tableRoot.matrixWorld.clone().invert();
+        const localHit = worldHit.clone().applyMatrix4(tableInverse);
+        const dx = localHit.x - cue.x;
+        const dz = localHit.z - cue.z;
+        if (Math.hypot(dx, dz) < 0.055) return;
+
+        this.aimYaw = Math.atan2(dx, dz);
+        this._invalidatePrediction();
+        this._sendAimUpdate();
+      }
+
       _tick(nowMs, xrFrame) {
         const dt = Math.min(0.05, Math.max(0.001, (nowMs - this.lastFrameMs) / 1000));
         this.lastFrameMs = nowMs;
@@ -4131,6 +4161,8 @@
         if (this.xrSession && this.arTableLocked && performance.now() - (this.arLastPoseAt || 0) > 1500) {
           this._setARTrackingState('LOST');
         }
+
+        if (this.screen === 'ar_playing') this._updateARCameraAim();
 
         // Hologram glow pulse
         this.table3D.updateHoloPulse(tSec);

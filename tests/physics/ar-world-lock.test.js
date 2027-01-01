@@ -39,4 +39,10 @@ describe('world-locked AR source invariants', () => {
     expect(indexHtml).toContain('this.arNudgeZ = 0');
     expect(indexHtml).toContain("this._setARTrackingState('SESSION_LOCK')");
   });
+
+  it('uses device-camera ray aiming in AR and disables swipe cue aiming while locked', () => {
+    expect(indexHtml).toContain('_updateARCameraAim()');
+    expect(indexHtml).toContain('raycaster.setFromCamera(new THREE.Vector2(0, 0)');
+    expect(indexHtml).toContain('if (this.screen === \'ar_playing\')');
+  });
 });
