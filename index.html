@@ -1161,8 +1161,8 @@
     </div>
   </div>
 
-  <script src="/socket.io/socket.io.js"></script>
   <script type="module">
+    import { io } from 'socket.io-client';
     import * as THREE from 'three';
 
     // =========================================================================
@@ -4251,7 +4251,7 @@
             <button class="btn btn-primary" id="friend-join">เข้าร่วมห้อง</button>
           </div>
         `, (wrap) => {
-          const socket = window.__poolSocket || (window.io ? window.io() : null);
+          const socket = window.__poolSocket || io();
           window.__poolSocket = socket;
           const status = wrap.querySelector('#friend-status');
           wrap.querySelector('#friend-create').onclick = () => {
