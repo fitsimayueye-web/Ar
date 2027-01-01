@@ -3339,6 +3339,7 @@
         this.xrHitSource = null;
         this.xrRefSpace = null;
         this.xrAnchor = null;
+        this.manualCameraStream = null;
         this.arTableLocked = false;
         this.arTrackingState = 'ARUNAVAILABLE';
         this.arLockedTransform = null;
@@ -3840,6 +3841,7 @@
           this.arTableLocked = false;
           this.arSurfaceFound = false;
           this.arAnchor = null;
+          this.arLastPoseAt = performance.now();
           this._setARTrackingState('SCANNING');
           this.arScale = TABLE.defaultARScale;
           this.arYawDeg = 0;
@@ -3934,13 +3936,20 @@
         document.getElementById('ar-status-text').textContent = 'ปลดล็อกตำแหน่งแล้ว — ปรับตำแหน่งและกดยืนยันใหม่';
       }
 
-      exitAR() {
+      _stopManualCamera() {
         if (this.manualCameraStream) {
           for (const track of this.manualCameraStream.getTracks()) track.stop();
           this.manualCameraStream = null;
-          const video = document.getElementById('manual-ar-video');
-          if (video) { video.srcObject = null; video.remove(); }
         }
+        const video = document.getElementById('manual-ar-video');
+        if (video) {
+          video.srcObject = null;
+          video.remove();
+        }
+      }
+
+      exitAR() {
+        this._stopManualCamera();
         if (this.xrSession) {
           this.xrSession.end().catch(() => this._onAREnded());
         } else this._onAREnded();
@@ -3950,6 +3959,7 @@
         this.xrSession = null; this.xrHitSource = null; this.xrAnchor = null;
         this.arTableLocked = false;
         this._setARTrackingState('ARUNAVAILABLE');
+        this._stopManualCamera();
         this.scene.background = new THREE.Color(0x06130d);
         this.roomFloor.visible = true;
         this.tableRoot.position.set(0, 0, 0);
@@ -3983,6 +3993,7 @@
                   this._setARTrackingState('SURFACE');
                 }
                 const p = pose.transform.position;
+                this.arLastPoseAt = performance.now();
                 this.tableRoot.position.set(p.x + this.arNudgeX, p.y, p.z + this.arNudgeZ);
                 this.tableRoot.rotation.set(0, degToRad(this.arYawDeg), 0);
                 this.tableRoot.scale.setScalar(this.arScale);
@@ -3997,6 +4008,7 @@
             const aPose = xrFrame.getPose(this.xrAnchor.anchorSpace, this.xrRefSpace);
             if (aPose) {
               const p = aPose.transform.position;
+              this.arLastPoseAt = performance.now();
               this.tableRoot.position.set(p.x + this.arNudgeX, p.y, p.z + this.arNudgeZ);
               this.tableRoot.rotation.set(0, degToRad(this.arYawDeg), 0);
               this.tableRoot.scale.setScalar(this.arScale);
@@ -4022,6 +4034,10 @@
             }
             this._setARTrackingState('LIMITED');
           }
+        }
+
+        if (this.xrSession && this.arTableLocked && performance.now() - (this.arLastPoseAt || 0) > 1500) {
+          this._setARTrackingState('LOST');
         }
 
         // Hologram glow pulse

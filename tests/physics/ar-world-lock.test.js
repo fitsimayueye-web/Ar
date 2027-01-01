@@ -26,4 +26,10 @@ describe('world-locked AR source invariants', () => {
     expect(indexHtml).toContain('โหมดกล้องกำหนดเอง — ไม่ใช่การล็อกโลกจริง');
     expect(indexHtml).toContain('อุปกรณ์นี้ยังไม่รองรับ WebXR AR จริง');
   });
+
+  it('stops manual camera tracks and preserves tracking state cleanup', () => {
+    expect(indexHtml).toContain('_stopManualCamera()');
+    expect(indexHtml).toContain('track.stop()');
+    expect(indexHtml).toContain('arLastPoseAt');
+  });
 });
