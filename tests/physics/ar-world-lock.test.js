@@ -32,4 +32,11 @@ describe('world-locked AR source invariants', () => {
     expect(indexHtml).toContain('track.stop()');
     expect(indexHtml).toContain('arLastPoseAt');
   });
+
+  it('captures a locked transform at confirmation and does not use hit-test nudges while locked', () => {
+    expect(indexHtml).toContain('this.arLockedTransform = {');
+    expect(indexHtml).toContain('this.arNudgeX = 0');
+    expect(indexHtml).toContain('this.arNudgeZ = 0');
+    expect(indexHtml).toContain("this._setARTrackingState('SESSION_LOCK')");
+  });
 });

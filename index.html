@@ -3875,6 +3875,8 @@
           status.textContent = 'พบพื้นผิวแล้ว! ปรับตำแหน่งแล้วกดยืนยันการวางโต๊ะ';
         } else if (state === 'MANUAL_CAMERA') {
           status.textContent = 'โหมดกล้องกำหนดเอง — ไม่ใช่การล็อกโลกจริง';
+        } else if (state === 'SESSION_LOCK') {
+          status.textContent = 'ล็อกตำแหน่งในเซสชัน AR แล้ว — ระบบอุปกรณ์ไม่รองรับ XR Anchor';
         }
       }
 
@@ -3974,18 +3976,26 @@
         // Lock world transform from current preview placement
         this.arTableLocked = true;
         this.screen = 'ar_playing';
-        this._setARTrackingState(this.xrSession ? 'NORMAL' : 'MANUAL_CAMERA');
         // Attempt genuine XRAnchor if supported
         if (this.arLastHitPose && typeof this._latestXRFrame?.createAnchor === 'function') {
           try {
             this.xrAnchor = await this._latestXRFrame.createAnchor(this.arLastHitPose.transform, this.xrRefSpace);
           } catch { this.xrAnchor = null; }
         }
+        this.arNudgeX = 0;
+        this.arNudgeZ = 0;
         this.arLockedTransform = {
           position: this.tableRoot.position.clone(),
           rotation: this.tableRoot.rotation.clone(),
           scale: this.tableRoot.scale.clone()
         };
+        if (this.manualCameraStream) {
+          this._setARTrackingState('MANUAL_CAMERA');
+        } else if (this.xrAnchor) {
+          this._setARTrackingState('NORMAL');
+        } else {
+          this._setARTrackingState('SESSION_LOCK');
+        }
         // Switch blue holographic materials -> realistic wood/cloth/brass!
         this.table3D.setHologramMode(false);
         this.ballMgr.setHologramMode(false);
@@ -4091,7 +4101,7 @@
             if (aPose) {
               const p = aPose.transform.position;
               this.arLastPoseAt = performance.now();
-              this.tableRoot.position.set(p.x + this.arNudgeX, p.y, p.z + this.arNudgeZ);
+              this.tableRoot.position.set(p.x, p.y, p.z);
               this.tableRoot.rotation.set(0, degToRad(this.arYawDeg), 0);
               this.tableRoot.scale.setScalar(this.arScale);
               this.arLockedTransform = {
@@ -4114,7 +4124,7 @@
               this.tableRoot.rotation.copy(this.arLockedTransform.rotation);
               this.tableRoot.scale.copy(this.arLockedTransform.scale);
             }
-            this._setARTrackingState('LIMITED');
+            this._setARTrackingState(this.xrSession ? 'SESSION_LOCK' : 'MANUAL_CAMERA');
           }
         }
 
