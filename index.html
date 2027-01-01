@@ -3340,6 +3340,8 @@
         this.xrRefSpace = null;
         this.xrAnchor = null;
         this.arTableLocked = false;
+        this.arTrackingState = 'ARUNAVAILABLE';
+        this.arLockedTransform = null;
         this.arScale = TABLE.defaultARScale;
         this.arYawDeg = 0;
         this.arNudgeX = 0;
@@ -3607,7 +3609,8 @@
       // -----------------------------------------------------------------------
       _canPlayerInteract() {
         return !this.rules.frameOver && this.physics.allSettled && !this.shotAnim &&
-          this.rules.turn === 'player' && !this.aiState;
+          this.rules.turn === 'player' && !this.aiState &&
+          this.arTrackingState !== 'LOST';
       }
 
       startGame(mode) {
@@ -3771,6 +3774,27 @@
       // -----------------------------------------------------------------------
       // GENUINE WEBXR AR FLOW (WITH HONEST SAFARI/UNSUPPORTED CHECK)
       // -----------------------------------------------------------------------
+      _setARTrackingState(state) {
+        this.arTrackingState = state;
+        const status = document.getElementById('ar-status-text');
+        if (!status) return;
+        if (state === 'LOST') {
+          status.textContent = 'การติดตามชั่วคราวขาดหาย — กรุณาเคลื่อนกล้องช้าๆ รักษาตำแหน่งโต๊ะเดิมไว้';
+        } else if (state === 'RECOVERED') {
+          status.textContent = 'เชื่อมต่อการติดตามกลับแล้ว — โต๊ะอยู่ที่ตำแหน่งโลกเดิม';
+        } else if (state === 'NORMAL') {
+          status.textContent = 'ติดตามปกติ — ล็อกตำแหน่งโต๊ะแล้ว';
+        } else if (state === 'LIMITED') {
+          status.textContent = 'การติดตามมีความแม่นยำน้อย — กรุณาสแกนพื้นรอบโต๊ะ';
+        } else if (state === 'SCANNING') {
+          status.textContent = 'กำลังค้นหาพื้นผิว...';
+        } else if (state === 'SURFACE') {
+          status.textContent = 'พบพื้นผิวแล้ว! ปรับตำแหน่งแล้วกดยืนยันการวางโต๊ะ';
+        } else if (state === 'MANUAL_CAMERA') {
+          status.textContent = 'โหมดกล้องกำหนดเอง — ไม่ใช่การล็อกโลกจริง';
+        }
+      }
+
       async startARFlow() {
         const hasXR = ('xr' in navigator) && typeof navigator.xr?.isSessionSupported === 'function';
         let supported = false;
@@ -3798,6 +3822,13 @@
           const viewerSpace = await session.requestReferenceSpace('viewer');
           this.xrHitSource = await session.requestHitTestSource({ space: viewerSpace });
           session.addEventListener('end', () => this._onAREnded());
+          session.addEventListener('visibilitychange', () => {
+            if (session.visibilityState === 'visible') {
+              this._setARTrackingState('RECOVERED');
+            } else {
+              this._setARTrackingState('LOST');
+            }
+          });
 
           await this.renderer.xr.setSession(session);
 
@@ -3809,6 +3840,7 @@
           this.arTableLocked = false;
           this.arSurfaceFound = false;
           this.arAnchor = null;
+          this._setARTrackingState('SCANNING');
           this.arScale = TABLE.defaultARScale;
           this.arYawDeg = 0;
           this.arNudgeX = 0; this.arNudgeZ = 0;
@@ -3858,12 +3890,18 @@
         // Lock world transform from current preview placement
         this.arTableLocked = true;
         this.screen = 'ar_playing';
+        this._setARTrackingState(this.xrSession ? 'NORMAL' : 'MANUAL_CAMERA');
         // Attempt genuine XRAnchor if supported
         if (this.arLastHitPose && typeof this._latestXRFrame?.createAnchor === 'function') {
           try {
             this.xrAnchor = await this._latestXRFrame.createAnchor(this.arLastHitPose.transform, this.xrRefSpace);
           } catch { this.xrAnchor = null; }
         }
+        this.arLockedTransform = {
+          position: this.tableRoot.position.clone(),
+          rotation: this.tableRoot.rotation.clone(),
+          scale: this.tableRoot.scale.clone()
+        };
         // Switch blue holographic materials -> realistic wood/cloth/brass!
         this.table3D.setHologramMode(false);
         this.ballMgr.setHologramMode(false);
@@ -3911,6 +3949,7 @@
       _onAREnded() {
         this.xrSession = null; this.xrHitSource = null; this.xrAnchor = null;
         this.arTableLocked = false;
+        this._setARTrackingState('ARUNAVAILABLE');
         this.scene.background = new THREE.Color(0x06130d);
         this.roomFloor.visible = true;
         this.tableRoot.position.set(0, 0, 0);
@@ -3941,13 +3980,17 @@
                 this.arLastHitPose = pose;
                 if (!this.arSurfaceFound) {
                   this.arSurfaceFound = true;
-                  document.getElementById('ar-status-text').textContent = 'พบพื้นผิวแล้ว! ปรับตำแหน่งแล้วกดยืนยันการวางโต๊ะ';
+                  this._setARTrackingState('SURFACE');
                 }
                 const p = pose.transform.position;
                 this.tableRoot.position.set(p.x + this.arNudgeX, p.y, p.z + this.arNudgeZ);
                 this.tableRoot.rotation.set(0, degToRad(this.arYawDeg), 0);
                 this.tableRoot.scale.setScalar(this.arScale);
+              } else if (this.arTrackingState !== 'LOST') {
+                this._setARTrackingState('LIMITED');
               }
+            } else if (!this.arTableLocked) {
+              this._setARTrackingState('SCANNING');
             }
           } else if (this.arTableLocked && this.xrAnchor) {
             // Update from genuine locked spatial XRAnchor pose
@@ -3957,7 +4000,27 @@
               this.tableRoot.position.set(p.x + this.arNudgeX, p.y, p.z + this.arNudgeZ);
               this.tableRoot.rotation.set(0, degToRad(this.arYawDeg), 0);
               this.tableRoot.scale.setScalar(this.arScale);
+              this.arLockedTransform = {
+                position: this.tableRoot.position.clone(),
+                rotation: this.tableRoot.rotation.clone(),
+                scale: this.tableRoot.scale.clone()
+              };
+              if (this.arTrackingState !== 'RECOVERED') this._setARTrackingState('NORMAL');
+            } else {
+              this._setARTrackingState('LOST');
+              if (this.arLockedTransform) {
+                this.tableRoot.position.copy(this.arLockedTransform.position);
+                this.tableRoot.rotation.copy(this.arLockedTransform.rotation);
+                this.tableRoot.scale.copy(this.arLockedTransform.scale);
+              }
             }
+          } else if (this.arTableLocked) {
+            if (this.arLockedTransform) {
+              this.tableRoot.position.copy(this.arLockedTransform.position);
+              this.tableRoot.rotation.copy(this.arLockedTransform.rotation);
+              this.tableRoot.scale.copy(this.arLockedTransform.scale);
+            }
+            this._setARTrackingState('LIMITED');
           }
         }
 
