@@ -7,7 +7,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="theme-color" content="#071912" />
-  <title>AR SNOOKER 3D — สนุกเกอร์ 3 มิติสมจริง</title>
+  <title>REAL POOL AR — พูลอาร์ 3 มิติ</title>
   <script type="importmap">
     {
       "imports": {
@@ -977,13 +977,22 @@
     <!-- ========== MAIN MENU ========== -->
     <section id="main-menu">
       <div class="menu-header">
-        <div class="menu-badge">🎱 WPBSA 3D &amp; WebXR AR</div>
-        <h1 class="menu-title">AR SNOOKER 3D</h1>
-        <p class="menu-subtitle">สนุกเกอร์ 3 มิติสมจริง • หุ่นยนต์ AI คู่แข่ง • โหมด AR โฮโลแกรม</p>
+        <div class="menu-badge">🎱 PREMIUM POOL 3D &amp; WebXR AR</div>
+        <h1 class="menu-title">REAL POOL AR</h1>
+        <p class="menu-subtitle">พูล 3 มิติสมจริง • 8 ลูก • 9 ลูก • ห้องเล่นกับเพื่อน</p>
       </div>
 
       <div class="menu-bottom">
         <div class="menu-grid-primary">
+          <button class="btn btn-primary menu-btn" id="btn-menu-8ball">
+            <span class="ico">8️⃣</span><span>พูล 8 ลูก</span>
+          </button>
+          <button class="btn btn-emerald menu-btn" id="btn-menu-9ball">
+            <span class="ico">9️⃣</span><span>พูล 9 ลูก</span>
+          </button>
+          <button class="btn btn-blue menu-btn" id="btn-menu-friends">
+            <span class="ico">👥</span><span>เล่นกับเพื่อน</span>
+          </button>
           <button class="btn btn-primary menu-btn" id="btn-menu-ai">
             <span class="ico">🤖</span><span>เล่นกับ AI</span>
           </button>
@@ -1152,6 +1161,7 @@
     </div>
   </div>
 
+  <script src="/socket.io/socket.io.js"></script>
   <script type="module">
     import * as THREE from 'three';
 
@@ -1283,6 +1293,24 @@
       black:  { id: 'black',  type: 'color', pts: 7, hex: 0x18181b, spot: { x: 0, z: TABLE.blackZ } }
     };
 
+    const POOL_SPECS = {
+      white: { id: 'white', type: 'cue', pts: 0, hex: 0xf7f4ea },
+      pool8: { id: 'pool8', type: 'pool8', pts: 8, hex: 0x151515 },
+      pool9: { id: 'pool9', type: 'pool9', pts: 9, hex: 0xf2c526 },
+      ...Object.fromEntries(Array.from({ length: 15 }, (_, i) => {
+        const number = i + 1;
+        const solid = number < 8;
+        const palettes = [0xf2c526,0x1a56b8,0xc82e32,0x8f4ab5,0xf08a23,0x16803d,0x791515];
+        return [`pool${number}`, {
+          id: `pool${number}`,
+          type: number === 8 ? 'pool8' : (solid ? 'solid' : 'stripe'),
+          pts: number,
+          hex: palettes[(number - 1) % palettes.length],
+          striped: !solid && number !== 8
+        }];
+      }))
+    };
+
     const COLOR_ORDER = ['yellow', 'green', 'brown', 'blue', 'pink', 'black'];
     const RESPOT_ORDER = ['black', 'pink', 'blue', 'brown', 'green', 'yellow'];
 
@@ -1351,6 +1379,43 @@
         const sx = -((count - 1) * colStep) / 2;
         for (let c = 0; c < count; c++) {
           list.push({ id: `red_${idx++}`, type: 'red', pts: 1, x: sx + c * colStep, z });
+        }
+      }
+      return list;
+    }
+
+    function buildInitialPoolBalls(mode = '8ball') {
+      const list = [{ id: 'white', type: 'cue', pts: 0, x: 0.10, z: TABLE.baulkZ + 0.12 }];
+      const numbers = mode === '9ball'
+        ? [1, 2, 3, 4, 5, 6, 7, 8, 9]
+        : [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
+      const apexZ = TABLE.pinkZ - BALL.diameter;
+      const rowStep = BALL.diameter * 0.88;
+      const colStep = BALL.diameter;
+      let order = mode === '9ball'
+        ? [1, 2, 3, 4, 9, 5, 6, 7, 8]
+        : [1, 11, 2, 10, 8, 3, 12, 4, 13, 9, 5, 14, 6, 15, 7];
+      if (mode === '9ball') order = [1, 2, 3, 4, 9, 5, 6, 7, 8];
+
+      const rowCounts = mode === '9ball' ? [1, 2, 3, 2, 1] : [1, 2, 3, 4, 5];
+      let orderIndex = 0;
+      for (let r = 0; r < rowCounts.length; r++) {
+        const count = rowCounts[r];
+        const z = apexZ - r * rowStep;
+        const sx = -((count - 1) * colStep) / 2;
+        for (let c = 0; c < count; c++) {
+          const number = mode === '9ball'
+            ? order[orderIndex++]
+            : order[orderIndex++];
+          if (!number) continue;
+          const spec = POOL_SPECS[`pool${number}`];
+          list.push({
+            id: `pool${number}`,
+            type: spec.type,
+            pts: number,
+            x: sx + c * colStep,
+            z
+          });
         }
       }
       return list;
@@ -1631,8 +1696,11 @@
       _emptyTel() {
         return { firstCueContactId: null, pocketedIds: [], offTableIds: [], contacts: 0, maxSpeed: 0 };
       }
-      resetRack() {
-        this.balls = buildInitialBalls().map((s) => ({
+      resetRack(mode = 'snooker') {
+        const initial = mode === '8ball' || mode === '9ball'
+          ? buildInitialPoolBalls(mode)
+          : buildInitialBalls();
+        this.balls = initial.map((s) => ({
           ...s, y: BALL.restY,
           vx: 0, vy: 0, vz: 0,
           wx: 0, wy: 0, wz: 0,
@@ -2632,7 +2700,9 @@
       initFromPhysics(physics) {
         for (const b of physics.balls) {
           if (this.meshes.has(b.id)) continue;
-          const colorHex = b.id.startsWith('red_') ? 0xb91c1c : (BALL_SPECS[b.id]?.hex ?? 0xffffff);
+          const colorHex = b.id.startsWith('red_')
+            ? 0xb91c1c
+            : (POOL_SPECS[b.id]?.hex ?? BALL_SPECS[b.id]?.hex ?? 0xffffff);
           const mat = new THREE.MeshPhysicalMaterial({
             color: colorHex,
             roughness: 0.08,
@@ -3454,6 +3524,9 @@
         const clk = (id, fn) => $(id).addEventListener('click', () => { audio.unlock(); audio.button(); fn(); });
 
         // Main menu buttons (ALL connected!)
+        clk('btn-menu-8ball',     () => this._openPoolModeModal('8ball'));
+        clk('btn-menu-9ball',     () => this._openPoolModeModal('9ball'));
+        clk('btn-menu-friends',   () => this._openFriendsRoomModal());
         clk('btn-menu-ai',       () => this._openAIDifficultyModal());
         clk('btn-menu-3d',       () => this.startGame('free3d'));
         clk('btn-menu-ar',       () => this.startARFlow());
@@ -3543,6 +3616,10 @@
         this.screen = 'playing';
         this.scene.background = new THREE.Color(0x06130d);
         this.roomFloor.visible = true;
+        if (mode === 'pool8' || mode === 'pool9') {
+          this.physics.resetRack(mode);
+          this.ballMgr.sync(this.physics);
+        }
         this.tableRoot.position.set(0, 0, 0);
         this.tableRoot.rotation.set(0, 0, 0);
         this.tableRoot.scale.setScalar(1);
@@ -3563,7 +3640,7 @@
       }
 
       resetFrame() {
-        this.physics.resetRack();
+        this.physics.resetRack(this.mode);
         this.rules.reset(this.mode === 'ar' ? 'ar' : this.mode);
         this.ballMgr.sync(this.physics);
         this.aimYaw = Math.PI;
@@ -3777,7 +3854,7 @@
       }
 
       async confirmARPlacement() {
-        if (!this.xrSession) return;
+        if (!this.xrSession && !this.manualCameraStream) return;
         // Lock world transform from current preview placement
         this.arTableLocked = true;
         this.screen = 'ar_playing';
@@ -3807,7 +3884,7 @@
       }
 
       unlockARTable() {
-        if (!this.xrSession) return;
+        if (!this.xrSession && !this.manualCameraStream) return;
         this.arTableLocked = false;
         this.screen = 'ar_placing';
         this.table3D.setHologramMode(true);
@@ -3820,6 +3897,12 @@
       }
 
       exitAR() {
+        if (this.manualCameraStream) {
+          for (const track of this.manualCameraStream.getTracks()) track.stop();
+          this.manualCameraStream = null;
+          const video = document.getElementById('manual-ar-video');
+          if (video) { video.srcObject = null; video.remove(); }
+        }
         if (this.xrSession) {
           this.xrSession.end().catch(() => this._onAREnded());
         } else this._onAREnded();
@@ -4128,6 +4211,76 @@
         wrap.innerHTML = '';
       }
 
+      _openPoolModeModal(mode) {
+        this._openModal(mode === '8ball' ? 'เลือกโหมดพูล 8 ลูก' : 'เลือกโหมดพูล 9 ลูก', `
+          <div class="notice-box">
+            ${mode === '8ball'
+              ? 'จัดลูกแอ่ง/ริ้วแบบมาตรฐาน จัดกลุ่มลูกของผู้เล่น และเล่นจนพอร์ 8 ลูกในกติกา 8-ball'
+              : 'เริ่มส่องลูกหมายเลข 1 ตามลำดับจาก 1 ถึง 9 และผู้ที่พอร์ 9 ลูกเป็นผู้ชนะ'}
+          </div>
+          <div class="modal-footer">
+            <button class="btn" id="pool-cancel">ย้อนกลับ</button>
+            <button class="btn btn-primary" id="pool-start">เริ่มเล่น</button>
+          </div>
+        `, (wrap) => {
+          wrap.querySelector('#pool-cancel').onclick = () => this._closeModal();
+          wrap.querySelector('#pool-start').onclick = () => this.startGame(mode === '8ball' ? 'pool8' : 'pool9');
+        });
+      }
+
+      _openFriendsRoomModal() {
+        this._openModal('เล่นพูลกับเพื่อน', `
+          <div class="setting-row">
+            <span>ชื่อผู้เล่น</span>
+            <input type="text" id="friend-name" maxlength="32" value="ผู้เล่น" />
+          </div>
+          <div class="setting-row">
+            <span>รูปแบบเกม</span>
+            <select id="friend-mode">
+              <option value="8ball">พูล 8 ลูก</option>
+              <option value="9ball">พูล 9 ลูก</option>
+            </select>
+          </div>
+          <div class="setting-row">
+            <span>รหัสห้อง</span>
+            <input type="text" id="friend-code" maxlength="6" placeholder="กรอก 6 ตัวอักษร" />
+          </div>
+          <div id="friend-status" class="notice-box">เลือกสร้างห้องหรือเข้าร่วมห้อง</div>
+          <div class="modal-footer">
+            <button class="btn" id="friend-create">สร้างห้อง</button>
+            <button class="btn btn-primary" id="friend-join">เข้าร่วมห้อง</button>
+          </div>
+        `, (wrap) => {
+          const socket = window.__poolSocket || (window.io ? window.io() : null);
+          window.__poolSocket = socket;
+          const status = wrap.querySelector('#friend-status');
+          wrap.querySelector('#friend-create').onclick = () => {
+            if (!socket) { status.textContent = 'ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้'; return; }
+            socket.emit('room:create', {
+              name: wrap.querySelector('#friend-name').value,
+              mode: wrap.querySelector('#friend-mode').value
+            }, (res) => {
+              if (!res.ok) { status.textContent = res.error || 'ไม่สามารถสร้างห้องได้'; return; }
+              status.textContent = `รหัสห้อง ${res.code} — รอเพื่อนเข้าร่วม`;
+              wrap.querySelector('#friend-code').value = res.code;
+              window.__poolRoomCode = res.code;
+            });
+          };
+          wrap.querySelector('#friend-join').onclick = () => {
+            if (!socket) { status.textContent = 'ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้'; return; }
+            socket.emit('room:join', {
+              code: wrap.querySelector('#friend-code').value,
+              name: wrap.querySelector('#friend-name').value
+            }, (res) => {
+              if (!res.ok) { status.textContent = res.error || 'ไม่สามารถเข้าร่วมห้องได้'; return; }
+              status.textContent = `เข้าร่วมห้อง ${res.code} สำเร็จ`;
+              window.__poolRoomCode = res.code;
+              this.startGame(res.mode === '9ball' ? 'pool9' : 'pool8');
+            });
+          };
+        });
+      }
+
       _openAIDifficultyModal() {
         const cur = Settings.get('aiDifficulty');
         const cards = Object.entries(TH.diff).map(([k, v]) => `
@@ -4258,6 +4411,54 @@
         });
       }
 
+      async startManualCameraPlacement() {
+        this._closeModal();
+        if (!navigator.mediaDevices?.getUserMedia) {
+          this._openModal('ไม่สามารถเปิดกล้องได้', `
+            <div class="notice-box">เบราว์เซอร์นี้ไม่รองรับการเข้าถึงกล้อง กรุณาใช้โหมด 3D ปกติ</div>
+            <div class="modal-footer"><button class="btn btn-primary" id="m-go3d">เล่นแบบ 3D ปกติ</button></div>
+          `, (wrap) => { wrap.querySelector('#m-go3d').onclick = () => this.startGame('free3d'); });
+          return;
+        }
+        try {
+          const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false });
+          let video = document.getElementById('manual-ar-video');
+          if (!video) {
+            video = document.createElement('video');
+            video.id = 'manual-ar-video';
+            video.setAttribute('playsinline', 'true');
+            video.autoplay = true;
+            video.muted = true;
+            video.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;object-fit:cover;z-index:0;';
+            document.body.appendChild(video);
+          }
+          video.srcObject = stream;
+          await video.play();
+          this.manualCameraStream = stream;
+          this._closeModal();
+          this.mode = 'free3d';
+          this.screen = 'ar_placing';
+          this.scene.background = null;
+          this.roomFloor.visible = false;
+          this.tableRoot.position.set(0, 0, 0);
+          this.physics.resetRack('pool8');
+          this.rules.reset('ar');
+          this.table3D.setHologramMode(true);
+          this.ballMgr.setHologramMode(true);
+          this.ballMgr.sync(this.physics);
+          document.getElementById('main-menu').classList.add('hidden');
+          document.getElementById('game-hud').classList.add('hidden');
+          document.getElementById('ar-hud').classList.remove('hidden');
+          document.getElementById('ar-status-text').textContent = 'กล้องแบบกำหนดเอง — ไม่ใช่การติดตามพื้นผิว AR จริง';
+          document.getElementById('ar-hint-text').textContent = 'ปรับโต๊ะโฮโลแกรมด้วยปุ่มหมุนและสไลเดอร์ จากนั้นกดยืนยัน';
+        } catch (err) {
+          this._openModal('ไม่สามารถเปิดกล้องได้', `
+            <div class="notice-box">กรุณาอนุญาตการใช้กล้องหรือเปิดกล้องในเบราว์เซอร์อีกครั้ง\n\n${String(err?.message || 'เกิดข้อผิดพลาด')}</div>
+            <div class="modal-footer"><button class="btn btn-primary" id="m-go3d">เล่นแบบ 3D ปกติ</button></div>
+          `, (wrap) => { wrap.querySelector('#m-go3d').onclick = () => this.startGame('free3d'); });
+        }
+      }
+
       _openARUnsupportedModal() {
         this._openModal('อุปกรณ์นี้ยังไม่รองรับ WebXR AR จริง', `
           <div class="notice-box">
@@ -4265,11 +4466,13 @@
           </div>
           <div class="modal-footer">
             <button class="btn" id="ar-u-close">ย้อนกลับ</button>
+            <button class="btn btn-blue" id="ar-u-camera">กล้องวางโต๊ะแบบกำหนดเอง</button>
             <button class="btn btn-emerald" id="ar-u-3d">เล่นแบบ 3D ปกติ</button>
             <button class="btn btn-primary" id="ar-u-ai">เล่นกับ AI (3D)</button>
           </div>
         `, (wrap) => {
           wrap.querySelector('#ar-u-close').onclick = () => this._closeModal();
+          wrap.querySelector('#ar-u-camera').onclick = () => this.startManualCameraPlacement();
           wrap.querySelector('#ar-u-3d').onclick = () => this.startGame('free3d');
           wrap.querySelector('#ar-u-ai').onclick = () => this._openAIDifficultyModal();
         });
