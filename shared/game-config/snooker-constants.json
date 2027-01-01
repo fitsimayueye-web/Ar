@@ -1,0 +1,27 @@
+{
+  "table": {
+    "playingWidthM": 1.778,
+    "playingLengthM": 3.569,
+    "outerWidthM": 2.03,
+    "outerLengthM": 3.82,
+    "bedHeightM": 0.806
+  },
+  "ball": {
+    "radiusM": 0.02625,
+    "diameterM": 0.0525
+  },
+  "physics": {
+    "fixedTimestepSeconds": 0.008333333333333333,
+    "substeps": 1,
+    "ccdMaxDist": 0.05,
+    "gravity": [0, -9.81, 0]
+  },
+  "tabletopPreset": {
+    "minimumScale": 0.20,
+    "maximumScale": 0.45
+  },
+  "floorPreset": {
+    "minimumScale": 0.35,
+    "maximumScale": 1.0
+  }
+}

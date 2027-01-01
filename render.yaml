@@ -1,0 +1,6 @@
+services:
+  - type: web
+    name: ar-snooker-pr1
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /health
