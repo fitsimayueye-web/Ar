@@ -3350,6 +3350,12 @@
         this.arMoveEnabled = true;
         this.arSurfaceFound = false;
         this.arLastHitPose = null;
+        this.poolSocket = null;
+        this.poolRoomCode = null;
+        this.localPlayerId = null;
+        this.poolShotSeq = 0;
+        this.lastAimSentAt = 0;
+        this.remoteAim = null;
 
         // Input tracking
         this.pointers = new Map();
@@ -3362,10 +3368,12 @@
           document.getElementById('spin-readout').textContent = lbl;
           document.getElementById('tel-spin').textContent = lbl.split(' ')[0];
           this._invalidatePrediction();
+          this._sendAimUpdate();
         });
 
         this._bindEvents();
         this._bindUI();
+        this._bindMultiplayer();
         this._updatePowerUI();
         this._resize();
         window.addEventListener('resize', () => this._resize());
@@ -3464,6 +3472,7 @@
             const sens = (this.fineAim ? 0.22 : 1.0) * Settings.get('aimSensitivity');
             this.aimYaw -= dx * 0.0052 * sens;
             this._invalidatePrediction();
+            this._sendAimUpdate();
           }
         });
 
@@ -3491,6 +3500,7 @@
           this.power01 = clamp(v, 0.05, 1.0);
           this._updatePowerUI();
           this._invalidatePrediction();
+          this._sendAimUpdate();
         };
         pt.addEventListener('pointerdown', (e) => {
           e.stopPropagation(); audio.unlock(); pDrag = true; pt.setPointerCapture(e.pointerId); setP(e);
@@ -3504,6 +3514,7 @@
             this.power01 = Number(btn.dataset.p);
             this._updatePowerUI();
             this._invalidatePrediction();
+            this._sendAimUpdate();
           });
         });
       }
@@ -3520,6 +3531,64 @@
             this._invalidatePrediction();
           }
         }
+      }
+
+      _bindMultiplayer() {
+        this.poolSocket = io();
+        this.poolSocket.on('connect', () => {
+          this.localPlayerId = this.poolSocket.id;
+        });
+        this.poolSocket.on('aim:update', (payload) => {
+          this.remoteAim = payload;
+          this._showToast('คู่ต่อสู้กำลังปรับการเล็ง...', 'info');
+          this._updateRemoteAimUI();
+        });
+        this.poolSocket.on('game:shot', (payload) => {
+          if (!payload || typeof payload.dirX !== 'number') return;
+          this.poolShotSeq = Math.max(this.poolShotSeq, Number(payload.shotSeq) || 0);
+          this.shotAnim = {
+            phase: 'strike', t: 0,
+            dirX: payload.dirX, dirZ: payload.dirZ,
+            power01: payload.power01 || 0.55,
+            spinX: payload.spinX || 0, spinY: payload.spinY || 0,
+            startPull: CUE_DIM.minPull + (payload.power01 || 0.55) * 0.24,
+            isRemote: payload.acceptedBy !== this.localPlayerId
+          };
+        });
+        this.poolSocket.on('game:state', (snapshot) => {
+          if (!snapshot || typeof snapshot !== 'object') return;
+          try {
+            this.physics.restore(snapshot);
+            this.ballMgr.sync(this.physics);
+            this._invalidatePrediction();
+          } catch (err) {
+            console.warn('ไม่สามารถซิงค์สถานะลูกได้', err);
+          }
+        });
+        this.poolSocket.on('room:update', (payload) => {
+          if (payload?.code) this._showToast(`ห้อง ${payload.code}: ${payload.players.length}/2 ผู้เล่น`, 'info');
+        });
+        this.poolSocket.on('chat:message', (payload) => {
+          this._showToast(payload.text, payload.playerId === this.localPlayerId ? 'score' : 'info');
+        });
+      }
+
+      _updateRemoteAimUI() {
+        if (!this.remoteAim) return;
+        document.getElementById('tel-angle').textContent = `${Math.round(this.remoteAim.aimYaw * 180 / Math.PI)}°`;
+        document.getElementById('tel-power').textContent = `${Math.round(this.remoteAim.power01 * 100)}%`;
+        document.getElementById('tel-spin').textContent = this.remoteAim.spinY > 0.12 ? 'ลูกตาม' : (this.remoteAim.spinY < -0.12 ? 'ลูกถอย' : 'กลางลูก');
+      }
+
+      _sendAimUpdate() {
+        if (!this.poolSocket || !this.poolRoomCode) return;
+        const now = performance.now();
+        if (now - this.lastAimSentAt < 35) return;
+        this.lastAimSentAt = now;
+        this.poolSocket.volatile.emit('aim:update', {
+          code: this.poolRoomCode,
+          aim: { aimYaw: this.aimYaw, power01: this.power01, spinX: this.spinX, spinY: this.spinY }
+        });
       }
 
       _bindUI() {
@@ -3698,6 +3767,19 @@
           dirX, dirZ, power01: this.power01, spinX: this.spinX, spinY: this.spinY,
           startPull: CUE_DIM.minPull + this.power01 * (CUE_DIM.maxPull - CUE_DIM.minPull)
         };
+        if (this.poolSocket && this.poolRoomCode) {
+          this.poolShotSeq += 1;
+          this.poolSocket.emit('game:shot', {
+            code: this.poolRoomCode,
+            shot: {
+              shotSeq: this.poolShotSeq,
+              dirX, dirZ,
+              power01: this.power01,
+              spinX: this.spinX,
+              spinY: this.spinY
+            }
+          });
+        }
         this.traj3D.hide();
         this._updateHUDVisibility();
       }
@@ -4116,6 +4198,12 @@
       _onShotSettled() {
         const res = this.rules.evaluate(this.physics.telemetry, this.physics);
         this.ballMgr.sync(this.physics);
+        if (this.poolSocket && this.poolRoomCode) {
+          this.poolSocket.emit('game:state', {
+            code: this.poolRoomCode,
+            state: this.physics.snapshot()
+          });
+        }
         this._updateScoreUI();
         this._showToast(this.rules.message, this.rules.msgType);
 
@@ -4343,6 +4431,7 @@
               status.textContent = `รหัสห้อง ${res.code} — รอเพื่อนเข้าร่วม`;
               wrap.querySelector('#friend-code').value = res.code;
               window.__poolRoomCode = res.code;
+              this.poolRoomCode = res.code;
             });
           };
           wrap.querySelector('#friend-join').onclick = () => {
@@ -4354,6 +4443,7 @@
               if (!res.ok) { status.textContent = res.error || 'ไม่สามารถเข้าร่วมห้องได้'; return; }
               status.textContent = `เข้าร่วมห้อง ${res.code} สำเร็จ`;
               window.__poolRoomCode = res.code;
+              this.poolRoomCode = res.code;
               this.startGame(res.mode === '9ball' ? 'pool9' : 'pool8');
             });
           };

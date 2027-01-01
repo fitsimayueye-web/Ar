@@ -16,6 +16,7 @@ const contentTypes = {
 };
 
 const rooms = new Map();
+const chatWindows = new Map();
 
 function roomCode() {
   const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -77,7 +78,11 @@ io.on('connection', (socket) => {
     const room = {
       code,
       mode,
-      players: new Map([[socket.id, { id: socket.id, name: String(payload.name || 'ผู้เล่น').slice(0, 32), ready: false }]])
+      turn: socket.id,
+      shotSeq: 0,
+      matchStarted: false,
+      state: null,
+      players: new Map([[socket.id, { id: socket.id, name: String(payload.name || 'ผู้เล่น').slice(0, 32), ready: true }]])
     };
     rooms.set(code, room);
     socket.join(code);
@@ -89,8 +94,11 @@ io.on('connection', (socket) => {
     const room = rooms.get(code);
     if (!room) return acknowledge({ ok: false, error: 'ไม่พบรหัสห้องนี้' });
     if (room.players.size >= 2) return acknowledge({ ok: false, error: 'ห้องเต็มแล้ว' });
-    room.players.set(socket.id, { id: socket.id, name: String(payload.name || 'ผู้เล่น').slice(0, 32), ready: false });
+    room.players.set(socket.id, { id: socket.id, name: String(payload.name || 'ผู้เล่น').slice(0, 32), ready: true });
     socket.join(code);
+    const players = [...room.players.values()];
+    room.matchStarted = players.length === 2 && players.every((item) => item.ready);
+    if (room.matchStarted) room.turn = players[0].id;
     io.to(code).emit('room:update', { code, mode: room.mode, players: [...room.players.values()] });
     acknowledge({ ok: true, code, mode: room.mode, players: [...room.players.values()] });
   });
@@ -101,24 +109,81 @@ io.on('connection', (socket) => {
     const player = room?.players.get(socket.id);
     if (!room || !player) return acknowledge({ ok: false, error: 'คุณไม่ได้อยู่ในห้องนี้' });
     player.ready = Boolean(payload.ready);
+    const players = [...room.players.values()];
+    room.matchStarted = players.length === 2 && players.every((item) => item.ready);
+    if (room.matchStarted) room.turn = players[0].id;
     io.to(code).emit('room:update', { code, mode: room.mode, players: [...room.players.values()] });
     acknowledge({ ok: true });
   });
 
   socket.on('room:leave', (payload = {}) => leaveRoom(socket, payload.code));
 
+  socket.on('aim:update', (payload = {}) => {
+    const code = String(payload.code || '').toUpperCase();
+    const room = rooms.get(code);
+    if (!room?.players.has(socket.id) || room.turn !== socket.id) return;
+    const aim = payload.aim;
+    if (!aim || typeof aim !== 'object') return;
+    socket.to(code).volatile.emit('aim:update', {
+      playerId: socket.id,
+      aimYaw: Number(aim.aimYaw) || 0,
+      power01: Math.max(0, Math.min(1, Number(aim.power01) || 0)),
+      spinX: Math.max(-0.72, Math.min(0.72, Number(aim.spinX) || 0)),
+      spinY: Math.max(-0.72, Math.min(0.72, Number(aim.spinY) || 0))
+    });
+  });
+
+  socket.on('chat:send', (payload = {}, acknowledge = () => {}) => {
+    const code = String(payload.code || '').toUpperCase();
+    const room = rooms.get(code);
+    if (!room?.players.has(socket.id)) return acknowledge({ ok: false, error: 'คุณไม่ได้อยู่ในห้องนี้' });
+    const now = Date.now();
+    const key = `${code}:${socket.id}`;
+    const windowState = chatWindows.get(key) || { count: 0, resetAt: now + 10_000 };
+    if (now > windowState.resetAt) {
+      windowState.count = 0;
+      windowState.resetAt = now + 10_000;
+    }
+    if (windowState.count >= 8) return acknowledge({ ok: false, error: 'ส่งข้อความถี่เกินไป กรุณารอสักครู่' });
+    windowState.count += 1;
+    chatWindows.set(key, windowState);
+    const text = String(payload.text || '').replace(/https?:\/\/\S+/gi, '[ลิงก์]').replace(/[^\p{L}\p{N}\s!?.,():_-]/gu, '').trim().slice(0, 240);
+    if (!text) return acknowledge({ ok: false, error: 'ข้อความไม่ถูกต้อง' });
+    io.to(code).emit('chat:message', { playerId: socket.id, text, sentAt: now });
+    acknowledge({ ok: true });
+  });
+
+  socket.on('room:list', (payload = {}, acknowledge = () => {}) => {
+    const openRooms = [...rooms.values()]
+      .filter((room) => room.players.size > 0)
+      .map((room) => ({ code: room.code, mode: room.mode, playerCount: room.players.size, matchStarted: room.matchStarted }))
+      .slice(0, 20);
+    acknowledge({ ok: true, rooms: openRooms });
+  });
+
   socket.on('game:state', (payload = {}) => {
     const code = String(payload.code || '').toUpperCase();
     const room = rooms.get(code);
     if (!room?.players.has(socket.id)) return;
-    socket.to(code).emit('game:state', payload.state);
+    if (payload.state && typeof payload.state === 'object') {
+      room.state = payload.state;
+      socket.to(code).emit('game:state', payload.state);
+    }
   });
 
   socket.on('game:shot', (payload = {}) => {
     const code = String(payload.code || '').toUpperCase();
     const room = rooms.get(code);
     if (!room?.players.has(socket.id)) return;
-    socket.to(code).emit('game:shot', payload.shot);
+    if (!room.matchStarted) return;
+    if (room.turn !== socket.id) return;
+    const shotSeq = Number(payload.shot?.shotSeq);
+    if (!Number.isInteger(shotSeq) || shotSeq !== room.shotSeq + 1) return;
+    if (!payload.shot || typeof payload.shot.dirX !== 'number' || typeof payload.shot.dirZ !== 'number') return;
+    room.shotSeq = shotSeq;
+    const playerIds = [...room.players.keys()];
+    room.turn = playerIds.find((id) => id !== socket.id) || socket.id;
+    io.to(code).emit('game:shot', { ...payload.shot, shotSeq, acceptedBy: socket.id, turn: room.turn });
   });
 
   socket.on('disconnect', () => {
