@@ -3,15 +3,19 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "dev": "vite --host 0.0.0.0",
+    "build": "vite build",
     "start": "node scripts/serve.mjs",
     "test": "vitest run",
     "test:watch": "vitest",
     "verify:constants": "node scripts/verify-constants-parity.mjs"
   },
   "dependencies": {
-    "@dimforge/rapier3d-deterministic-compat": "0.21.0"
+    "@dimforge/rapier3d-deterministic-compat": "0.21.0",
+    "three": "0.188.0"
   },
   "devDependencies": {
+    "vite": "6.0.0",
     "vitest": "^3.2.4"
   },
   "engines": {

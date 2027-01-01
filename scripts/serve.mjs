@@ -19,12 +19,20 @@ const server = createServer(async (request, response) => {
 
   if (requestPath === '/health') {
     response.writeHead(200, { 'content-type': 'application/json; charset=utf-8' });
-    response.end(JSON.stringify({ status: 'ok', service: 'ar-snooker-pr1' }));
+    response.end(JSON.stringify({ status: 'ok', service: 'ar-snooker-world-3d' }));
     return;
   }
 
   const relativePath = requestPath === '/' ? 'index.html' : requestPath.replace(/^\/+/, '');
-  const filePath = resolve(root, relativePath);
+  const distPath = resolve(root, 'dist', relativePath);
+  const sourcePath = resolve(root, relativePath);
+  let filePath = sourcePath;
+  try {
+    const distStat = await stat(distPath);
+    if (distStat.isFile()) filePath = distPath;
+  } catch {
+    // Development/source fallback
+  }
   if (filePath !== root && !filePath.startsWith(`${root}${sep}`)) {
     response.writeHead(403);
     response.end('Forbidden');

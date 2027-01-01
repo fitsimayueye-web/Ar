@@ -1,1 +1,19 @@
 
+AR Snooker World 3D
+====================
+
+## Development
+
+```sh
+npm install
+npm run dev
+```
+
+## Tests
+
+```sh
+npm test
+npm run build
+```
+
+The current playable implementation is a mobile-first Normal 3D snooker mode with deterministic Rapier physics. AR is capability-aware and falls back transparently to this mode until native/shared AR is implemented.
